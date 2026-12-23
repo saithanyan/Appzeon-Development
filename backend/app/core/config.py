@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     KEYCLOAK_REALM: str = "appzeon"
     KEYCLOAK_CLIENT_ID: str = "appzeon-frontend"
     KEYCLOAK_AUDIENCE: str = "appzeon-backend"
+    KEYCLOAK_ADMIN: Optional[str] = None
+    KEYCLOAK_ADMIN_PASSWORD: Optional[str] = None
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),

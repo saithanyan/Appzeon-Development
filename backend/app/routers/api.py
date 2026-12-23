@@ -1,12 +1,11 @@
 from fastapi import APIRouter
 
-from app.routers import auth
+from app.routers import auth, dashboard, projects, tasks, users
 
 api_router = APIRouter(prefix="/api/v1")
 
 api_router.include_router(auth.router)
-
-# Future feature routers will be registered here:
-# api_router.include_router(users.router)
-# api_router.include_router(projects.router)
-# api_router.include_router(tasks.router)
+api_router.include_router(users.router)
+api_router.include_router(projects.router)
+api_router.include_router(tasks.router)
+api_router.include_router(dashboard.router)
