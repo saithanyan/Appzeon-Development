@@ -1,7 +1,11 @@
+"use client";
+
+import ProtectedRoute from "../../../components/ProtectedRoute";
+
 export default function TasksPage() {
   return (
-    <main className="route-container">
+    <ProtectedRoute allowedRoles={["ADMIN", "PROJECT_MANAGER", "DEVELOPER"]}>
       <h1>Tasks</h1>
-    </main>
+    </ProtectedRoute>
   );
 }

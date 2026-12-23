@@ -15,9 +15,10 @@ class Settings(BaseSettings):
 
     DATABASE_URL: Optional[str] = None
 
-    JWT_SECRET_KEY: Optional[str] = None
-    JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    KEYCLOAK_SERVER_URL: str = "http://localhost:8080"
+    KEYCLOAK_REALM: str = "appzeon"
+    KEYCLOAK_CLIENT_ID: str = "appzeon-frontend"
+    KEYCLOAK_AUDIENCE: str = "appzeon-backend"
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
@@ -34,6 +35,16 @@ class Settings(BaseSettings):
             for origin in self.CORS_ORIGINS.split(",")
             if origin.strip()
         ]
+
+    @property
+    def keycloak_issuer(self) -> str:
+        """Return the expected Keycloak OIDC issuer URL."""
+        return f"{self.KEYCLOAK_SERVER_URL.rstrip('/')}/realms/{self.KEYCLOAK_REALM}"
+
+    @property
+    def keycloak_jwks_url(self) -> str:
+        """Return the Keycloak JWKS endpoint URL."""
+        return f"{self.keycloak_issuer}/protocol/openid-connect/certs"
 
 
 settings = Settings()
