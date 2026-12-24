@@ -267,3 +267,31 @@ npm run build
 - **Keycloak fails to connect to `keycloak_db` on an older volume:** `/docker-entrypoint-initdb.d/` scripts only run when `appzeon_postgres_data` is first created. If you have an existing volume created before `init-keycloak-db.sh` existed, either create `keycloak_db` / `keycloak_user` manually or reset only in a non-production environment with `docker compose down -v && docker compose up -d`.
 - **`401 Unauthorized` / Session Expired in Browser:** Confirm Keycloak is running on `http://localhost:8080`, the `appzeon` realm is imported, and `NEXT_PUBLIC_KEYCLOAK_URL` in `frontend/.env.local` matches `KEYCLOAK_SERVER_URL` in `.env`.
 - **Alembic `alembic upgrade head` fails:** Verify `DATABASE_URL` in `.env` uses the exact `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` (`5432`), and `POSTGRES_DB` configured for the `db` container.
+
+
+---
+
+## Demo Login Credentials
+
+Use the following credentials to access the APPZEON application during evaluation.
+
+**Application URL:** http://localhost:3000
+
+| Field | Value |
+|---|---|
+| Role | Administrator |
+| Username | appzeon.admin |
+| Password | Admin@123 |
+
+| Role | Manager |
+| Username | appzeon.manager |
+| Password | Manager@123 |
+
+| Role | Developer |
+| Username | appzeon.developer |
+| Password | Developer@123 | 
+
+
+After opening the application, select Login and authenticate through Keycloak.
+
+**Security Note:** These are evaluation credentials only. Please do not reuse personal or production passwords.
