@@ -1,17 +1,20 @@
 # APPZEON Project Management Platform
 
+APPZEON is a full-stack, role-based Project and Team Management Platform built with Next.js, FastAPI, PostgreSQL, and Keycloak. It supports three user roles (**Admin**, **Project Manager**, and **Developer**) with backend-enforced RBAC and resource-level authorization.
+
 ## Technology Stack
 
-- **Frontend:** Next.js 15 (App Router), React 19, JavaScript, ESLint
-- **Backend:** Python 3.10+, FastAPI, SQLAlchemy 2.0, Alembic, Pydantic Settings
+- **Frontend:** Next.js 15 (App Router), React 19, JavaScript, HTML5, CSS3, ESLint
+- **Backend:** Python 3.10+, FastAPI, SQLAlchemy 2.0, Alembic, Pydantic Settings, PyJWT
 - **Database & Tooling:** PostgreSQL 16 (`postgres:16-alpine`), pgAdmin 4, Docker Compose
-- **Identity Provider:** Keycloak `26.0.7` (OpenID Connect / OAuth 2.0 / JWT)
+- **Identity Provider:** Keycloak 26 (OpenID Connect Authorization Code Flow with PKCE `S256`, RS256 JWKS)
+- **Version Control:** Git & GitHub
 
-## Roles
+## User Roles
 
-- **Admin**
-- **Project Manager**
-- **Developer**
+- **ADMIN:** User provisioning/role/status management, organization-wide project & task visibility, project creation/deletion, Project Manager assignment/reassignment, and platform analytics.
+- **PROJECT_MANAGER:** Manage assigned projects, add/remove project developers, create/edit/assign tasks, review `IN_REVIEW` submissions (`APPROVE` / `REJECT` with mandatory comment), and monitor team analytics.
+- **DEVELOPER:** Access assigned projects and assigned tasks, update task progress (`1%–99%`), report/resolve blockers, submit work for review (`100%`), add comments, and view personal workload statistics.
 
 ## Project Structure
 
@@ -19,128 +22,147 @@
 appzeon-project-management/
 ├── frontend/          # Next.js App Router frontend (JavaScript)
 ├── backend/           # FastAPI REST API backend (Python)
-├── docs/              # Architecture and setup documentation
-├── .env.example       # Shared environment variable template
+├── docs/              # Architecture, database schema, and Keycloak documentation
+├── start.sh           # One-command startup script (FastAPI + Next.js)
+├── stop.sh            # Graceful shutdown script (process trees + PID cleanup)
+├── docker-compose.yml # PostgreSQL 16, pgAdmin 4, and Keycloak 26 services
+├── .env.example       # Root environment variable template
 ├── .gitignore         # Git ignore rules
 └── README.md          # Project overview and setup guide
 ```
 
 ## Prerequisites
 
-- Node.js 20+ and npm
-- Python 3.10+
-- Docker Desktop (for PostgreSQL)
+- **Node.js 20+** and **npm**
+- **Python 3.10+**
+- **Docker Desktop** (for PostgreSQL, pgAdmin, and Keycloak)
+- **Bash** (macOS/Linux terminal, or **Git Bash** on Windows for `./start.sh` and `./stop.sh`)
 
-## Getting Started
+## Required Ports & Service URLs
+
+| Service | Port | URL / Endpoint |
+|---|---|---|
+| Next.js Frontend | `3000` | `http://localhost:3000` |
+| FastAPI Backend | `8000` | `http://127.0.0.1:8000` |
+| Swagger UI (OpenAPI) | `8000` | `http://127.0.0.1:8000/docs` |
+| ReDoc API Docs | `8000` | `http://127.0.0.1:8000/redoc` |
+| PostgreSQL 16 | `5432` | `localhost:5432` |
+| pgAdmin 4 | `5050` | `http://localhost:5050` |
+| Keycloak 26 | `8080` | `http://localhost:8080` |
+
+## Setup & Installation
 
 ### 1. Environment Configuration
 
-Copy `.env.example` to `.env` in the project root (`appzeon-project-management/`):
+Copy the root and frontend environment templates and replace placeholder passwords with your local values:
+
+```bash
+# Root environment file (used by Docker Compose & FastAPI)
+cp .env.example .env
+
+# Frontend environment file (used by Next.js)
+cp frontend/.env.example frontend/.env.local
+```
+
+On Windows PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
+Copy-Item frontend/.env.example frontend/.env.local
 ```
 
-Update `.env` with your local PostgreSQL credentials (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`) and matching `DATABASE_URL`:
+> `.env` and `.env.local` are excluded from Git by `.gitignore`. Never commit real credentials or secrets.
 
-```env
-POSTGRES_DB=appzeon_db
-POSTGRES_USER=appzeon_user
-POSTGRES_PASSWORD=your-secure-password
-POSTGRES_PORT=5432
-DATABASE_URL="postgresql+psycopg2://appzeon_user:your-secure-password@localhost:5432/appzeon_db"
-```
+### 2. Start Infrastructure (PostgreSQL, pgAdmin & Keycloak)
 
-> `.env` is excluded from Git by `.gitignore`. Never commit real credentials.
-
-### 2. PostgreSQL & pgAdmin (Docker Compose)
-
-Start PostgreSQL and pgAdmin in the background:
-
-```powershell
+```bash
 docker compose up -d
-```
-
-- **pgAdmin Web UI:** `http://localhost:5050` (sign in with `PGADMIN_DEFAULT_EMAIL` and `PGADMIN_DEFAULT_PASSWORD` from `.env`).
-- **Keycloak Admin Console:** `http://localhost:8080` (sign in with `KEYCLOAK_ADMIN` and `KEYCLOAK_ADMIN_PASSWORD` from `.env`; realm: `appzeon`).
-- **PostgreSQL Host Access:** `localhost:5432` (database `appzeon_db`, user `appzeon_user`).
-- **Registering PostgreSQL in pgAdmin:** Add a new server with **Host**: `db`, **Port**: `5432`, **Maintenance database**: `appzeon_db`, **Username**: `appzeon_user`, **Password**: your `POSTGRES_PASSWORD`.
-
-Check container status:
-
-```powershell
 docker compose ps
 ```
 
-View PostgreSQL logs:
+- **Keycloak Admin Console:** `http://localhost:8080` (realm: `appzeon`, frontend client: `appzeon-frontend`, backend audience: `appzeon-backend`).
+- **pgAdmin Web UI:** `http://localhost:5050` (connect to host `db`, port `5432`, database `appzeon_db`).
+- **Stop Docker containers (preserving data):** `docker compose down`
+- **Remove Docker volumes (permanently deletes all stored DB data):** `docker compose down -v`
 
-```powershell
-docker compose logs -f db
-```
+### 3. Install Backend & Frontend Dependencies
 
-Stop containers without deleting persistent database data:
+**Backend:**
 
-```powershell
-docker compose down
-```
-
-To remove the persistent database volume separately:
-
-```powershell
-docker compose down -v
-```
-
-> **Warning:** Removing the Docker volume (`-v` or `docker volume rm`) **permanently deletes all stored database data** and cannot be undone.
-
-### 3. Backend Setup & Run
-
-```powershell
+```bash
 cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+# Linux/macOS: source .venv/bin/activate
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-uvicorn main:app --reload --host 127.0.0.1 --port 8000
+alembic upgrade head
 ```
 
-- Application health check: `GET http://127.0.0.1:8000/health`
-- Database health check: `GET http://127.0.0.1:8000/health/database`
-
-#### Database Migrations (Alembic)
-
-```powershell
-cd backend
-.\.venv\Scripts\alembic.exe upgrade head
-# Generate a new migration after model changes:
-.\.venv\Scripts\alembic.exe revision --autogenerate -m "describe_change"
-```
-
-#### Backend Tests
-
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest -v
-```
-
-### 4. Authentication & RBAC (Keycloak)
-
-- **Architecture:** Next.js authenticates users directly with Keycloak (`appzeon` realm, `appzeon-frontend` client) using OIDC Authorization Code Flow with PKCE (`S256`). FastAPI independently verifies incoming `Authorization: Bearer <token>` JWTs against Keycloak JWKS (`http://localhost:8080/realms/appzeon/protocol/openid-connect/certs`), validates `iss`, `aud` (`appzeon-backend`), and `exp`, and synchronizes the user into PostgreSQL `users` via `keycloak_user_id` (`sub`).
-- **Login & Logout Flow:**
-  1. Click **Sign In with Keycloak** on `/` or `/login`.
-  2. Keycloak authenticates and redirects to `/callback`.
-  3. `/callback` exchanges the code for tokens, calls `GET /api/v1/auth/me` to sync the PostgreSQL profile, and redirects based on role (`ADMIN` → `/admin`, `PROJECT_MANAGER` → `/project-manager`, `DEVELOPER` → `/developer`).
-  4. **Sign Out** clears the local session and redirects to Keycloak's end-session endpoint.
-- **Assigning Roles in Keycloak:**
-  1. Open `http://localhost:8080` and sign in as `KEYCLOAK_ADMIN`.
-  2. Switch to the **`appzeon`** realm.
-  3. Create or select a user → **Role mapping** → **Assign role** → choose `ADMIN`, `PROJECT_MANAGER`, or `DEVELOPER`.
-- **API Authentication:** Include `Authorization: Bearer <access_token>` on requests to `/api/v1/auth/me`, `/api/v1/auth/admin-check`, `/api/v1/auth/pm-check`, and `/api/v1/auth/developer-check`.
-
-### 5. Frontend Setup & Run
+**Frontend:**
 
 ```bash
 cd frontend
-npm install
-npm run dev
+npm ci
 ```
 
-Frontend URL: `http://localhost:3000`
+### 4. One-Command Startup & Shutdown (`start.sh` / `stop.sh`)
+
+From the repository root (in Git Bash on Windows, or bash on Linux/macOS):
+
+```bash
+# Start FastAPI backend (:8000) and Next.js frontend (:3000)
+./start.sh
+
+# Gracefully stop both services and clean up PID files
+./stop.sh
+```
+
+`start.sh` validates `.env` and `frontend/.env.local`, checks Python/Node dependencies, verifies PostgreSQL (`5432`) and Keycloak (`8080`) availability, prevents duplicate instances, and rolls back partial startups if either service fails. Runtime logs and PID files are stored in `.appzeon-run/`.
+
+## Database Schema & Indexing Decisions
+
+APPZEON uses six core PostgreSQL tables managed via SQLAlchemy 2.0 and Alembic (see [docs/database-schema.md](docs/database-schema.md)):
+
+1. **`users`**: Application profiles linked to Keycloak `sub` (`keycloak_user_id`). No passwords are stored in PostgreSQL.
+2. **`projects`**: Project metadata, lifecycle status, start/end dates, creator, and assigned `project_manager_id`.
+3. **`project_members`**: Many-to-many project team membership with a composite unique constraint (`uq_project_members_project_user`) preventing duplicate assignments.
+4. **`tasks`**: Project tasks with priority (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), status (`TODO`, `IN_PROGRESS`, `IN_REVIEW`, `DONE`, `BLOCKED`), progress (`0–100` check constraint), and dates.
+5. **`comments`**: Chronological task discussion comments (`CASCADE` delete with task).
+6. **`activity_logs`**: Immutable audit trail (`SET NULL` on project/task deletion so historical accountability is preserved).
+
+### Indexing Rationale
+
+- **`users.keycloak_user_id` & `users.email` (unique indexes):** Every authenticated API request resolves the caller's Keycloak `sub` to a local `User` record, and user creation/updates check email uniqueness.
+- **`projects.name`, `projects.status`, `projects.created_by`, `projects.project_manager_id`:** Supports search, status filtering, and PM-scoped project queries (`WHERE project_manager_id = ...`).
+- **`project_members.project_id`, `project_members.user_id` (+ unique `(project_id, user_id)`):** Accelerates membership authorization checks (`authorize_project_access`, `authorize_task_access`) and developer project listings.
+- **`tasks.project_id`, `tasks.assigned_to`, `tasks.status`, `tasks.priority`, `tasks.due_date`:** Optimizes role-scoped task queries, status/priority filtering, due-date sorting, and overdue task calculations.
+- **`comments.task_id`, `comments.user_id`:** Speeds up loading chronological comment threads on task details.
+- **`activity_logs.user_id`, `activity_logs.project_id`, `activity_logs.task_id`, `activity_logs.action`, `activity_logs.created_at`:** Optimizes role-scoped Recent Activity pagination (`ORDER BY created_at DESC`) and per-task audit timelines.
+
+## API Documentation & Health Checks
+
+- **Swagger UI:** `http://127.0.0.1:8000/docs`
+- **ReDoc:** `http://127.0.0.1:8000/redoc`
+- **Application Health:** `GET http://127.0.0.1:8000/health`
+- **Database Health:** `GET http://127.0.0.1:8000/health/database`
+
+## Testing & Verification
+
+```bash
+# Backend automated test suite (31 tests)
+cd backend
+.\.venv\Scripts\python.exe -m pytest -v
+
+# Frontend lint & production build
+cd frontend
+npm run lint
+npm run build
+```
+
+## Troubleshooting
+
+- **`PostgreSQL is not reachable on localhost:5432` or `Keycloak is not reachable on localhost:8080`:** Ensure Docker Desktop is running and start containers with `docker compose up -d`.
+- **`Port 8000 is already in use` or `Port 3000 is already in use`:** Run `./stop.sh` to stop existing APPZEON processes, or stop the conflicting process before running `./start.sh`.
+- **`./start.sh` fails on Windows PowerShell:** Run `./start.sh` and `./stop.sh` inside **Git Bash** (`"C:\Program Files\Git\bin\bash.exe"`), not PowerShell.
+- **401 Unauthorized / Expired Session in Browser:** Ensure Keycloak is running on `http://localhost:8080`, the `appzeon` realm and `appzeon-frontend` client are configured, and `NEXT_PUBLIC_KEYCLOAK_URL` matches `KEYCLOAK_SERVER_URL`.
+- **Alembic migration issues:** Run `alembic upgrade head` from `backend/` after confirming `DATABASE_URL` in `.env` matches your running PostgreSQL container.

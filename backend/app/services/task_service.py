@@ -318,6 +318,16 @@ def update_task_for_principal(
             status_code=403,
         )
 
+    if (
+        "status" in payload.model_fields_set
+        and payload.status is not None
+        and payload.status != task.status
+    ):
+        raise TaskServiceError(
+            "Direct status changes are not allowed via task update. Use /status or /review endpoints.",
+            status_code=400,
+        )
+
     new_start = payload.start_date if payload.start_date is not None else task.start_date
     new_due = payload.due_date if payload.due_date is not None else task.due_date
     if new_start and new_due and new_due < new_start:
@@ -326,7 +336,6 @@ def update_task_for_principal(
             status_code=400,
         )
 
-    old_status = task.status
     old_assignee = task.assigned_to
 
     if "assigned_to" in payload.model_fields_set:
@@ -355,18 +364,6 @@ def update_task_for_principal(
     if payload.due_date is not None:
         task.due_date = payload.due_date
 
-    if payload.status is not None and payload.status != old_status:
-        if payload.status not in ALLOWED_STATUS_TRANSITIONS.get(old_status, set()):
-            raise TaskServiceError(
-                f"Invalid status transition from {old_status} to {payload.status}.",
-                status_code=400,
-            )
-        task.status = payload.status
-        if payload.status == "DONE":
-            task.completed_at = datetime.now(timezone.utc)
-        else:
-            task.completed_at = None
-
     if "assigned_to" in payload.model_fields_set and task.assigned_to != old_assignee:
         assignee = db.get(User, task.assigned_to) if task.assigned_to else None
         record_activity(
@@ -380,16 +377,6 @@ def update_task_for_principal(
                 if assignee
                 else f"Unassigned task '{task.title}'."
             ),
-        )
-
-    if payload.status is not None and task.status != old_status:
-        record_activity(
-            db,
-            user_id=principal.user.id,
-            project_id=task.project_id,
-            task_id=task.id,
-            action="TASK_STATUS_CHANGED",
-            description=f"Changed status of '{task.title}' from {old_status} to {task.status}.",
         )
     else:
         record_activity(

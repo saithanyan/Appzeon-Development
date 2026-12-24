@@ -233,7 +233,51 @@ def test_project_crud_role_scoping_and_team_membership(project_client) -> None:
         == 403
     )
 
-    # PM1 removes Dev1 from Project Alpha -> Dev1 no longer sees Project Alpha
+    # Create an open task and a DONE task for Dev1 before removing Dev1 from Project Alpha
+    open_task_res = client.post(
+        "/api/v1/tasks",
+        headers=pm1_h,
+        json={
+            "project_id": p1_id,
+            "title": "Open Task Before Removal",
+            "assigned_to": dev1_id,
+        },
+    )
+    assert open_task_res.status_code == 201
+    open_task_id = open_task_res.json()["id"]
+
+    done_task_res = client.post(
+        "/api/v1/tasks",
+        headers=pm1_h,
+        json={
+            "project_id": p1_id,
+            "title": "Done Task Before Removal",
+            "assigned_to": dev1_id,
+        },
+    )
+    assert done_task_res.status_code == 201
+    done_task_id = done_task_res.json()["id"]
+    client.patch(
+        f"/api/v1/tasks/{done_task_id}/status",
+        headers=dev1_h,
+        json={"status": "IN_PROGRESS", "progress_percentage": 50},
+    )
+    client.patch(
+        f"/api/v1/tasks/{done_task_id}/status",
+        headers=dev1_h,
+        json={"status": "IN_REVIEW", "progress_percentage": 100},
+    )
+    assert (
+        client.post(
+            f"/api/v1/tasks/{done_task_id}/review",
+            headers=pm1_h,
+            json={"action": "APPROVE"},
+        ).status_code
+        == 200
+    )
+
+    # PM1 removes Dev1 from Project Alpha -> Dev1 no longer sees Project Alpha,
+    # open task is unassigned, DONE task history is preserved
     rm_res = client.delete(
         f"/api/v1/projects/{p1_id}/members/{dev1_id}",
         headers=pm1_h,
@@ -241,6 +285,13 @@ def test_project_crud_role_scoping_and_team_membership(project_client) -> None:
     assert rm_res.status_code == 200
     assert len(rm_res.json()["members"]) == 0
     assert client.get(f"/api/v1/projects/{p1_id}", headers=dev1_h).status_code == 403
+
+    open_after = client.get(f"/api/v1/tasks/{open_task_id}", headers=pm1_h).json()
+    assert open_after["assigned_to"] is None
+    assert any(a["action"] == "TASK_ASSIGNED" for a in open_after["activities"])
+
+    done_after = client.get(f"/api/v1/tasks/{done_task_id}", headers=pm1_h).json()
+    assert done_after["assigned_to"] == dev1_id
 
     # Only Admin can delete projects
     assert client.delete(f"/api/v1/projects/{p2_id}", headers=pm2_h).status_code == 403

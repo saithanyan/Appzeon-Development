@@ -8,6 +8,12 @@ import {
   useState,
 } from "react";
 import {
+  readStoredSession,
+  SESSION_EXPIRED_EVENT,
+  SESSION_UPDATED_EVENT,
+  writeStoredSession,
+} from "../../lib/apiClient";
+import {
   buildAuthorizationUrl,
   buildLogoutUrl,
   exchangeCodeForTokens,
@@ -16,26 +22,7 @@ import {
 } from "../../lib/keycloak";
 import { fetchCurrentUser } from "../../services/authService";
 
-const SESSION_STORAGE_KEY = "appzeon_auth_session";
-
 export const AuthContext = createContext(null);
-
-function readStoredSession() {
-  try {
-    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredSession(session) {
-  if (!session) {
-    sessionStorage.removeItem(SESSION_STORAGE_KEY);
-    return;
-  }
-  sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-}
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
@@ -94,6 +81,24 @@ export function AuthProvider({ children }) {
       active = false;
     };
   }, [clearSession, syncBackendProfile]);
+
+  useEffect(() => {
+    function handleSessionUpdated(event) {
+      if (event?.detail?.access_token) {
+        setSession(event.detail);
+      }
+    }
+    function handleSessionExpired() {
+      clearSession();
+      setAuthError("Your session has expired. Please sign in again.");
+    }
+    window.addEventListener(SESSION_UPDATED_EVENT, handleSessionUpdated);
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    return () => {
+      window.removeEventListener(SESSION_UPDATED_EVENT, handleSessionUpdated);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    };
+  }, [clearSession]);
 
   const login = useCallback(async () => {
     setAuthError(null);

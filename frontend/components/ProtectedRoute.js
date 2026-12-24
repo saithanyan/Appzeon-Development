@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { getDashboardPathForRoles } from "../lib/keycloak";
+import AppShell from "./AppShell";
 
 export default function ProtectedRoute({ allowedRoles, children }) {
   const router = useRouter();
@@ -18,8 +19,10 @@ export default function ProtectedRoute({ allowedRoles, children }) {
 
   if (isLoading) {
     return (
-      <main className="route-container">
-        <p>Verifying session...</p>
+      <main className="auth-container">
+        <section className="auth-card">
+          <p className="auth-subtitle">Verifying your session...</p>
+        </section>
       </main>
     );
   }
@@ -56,29 +59,9 @@ export default function ProtectedRoute({ allowedRoles, children }) {
     );
   }
 
-  const dashboardHome = getDashboardPathForRoles(roles);
-
   return (
-    <div className="dashboard-shell">
-      <header className="dashboard-header">
-        <div className="dashboard-brand">
-          <Link href={dashboardHome}>APPZEON</Link>
-        </div>
-        <nav className="dashboard-nav">
-          <Link href={dashboardHome}>Dashboard</Link>
-          <Link href="/projects">Projects</Link>
-          <Link href="/tasks">Tasks</Link>
-          {roles.includes("ADMIN") && <Link href="/users">Users</Link>}
-          <Link href="/profile">Profile</Link>
-        </nav>
-        <div className="dashboard-user">
-          <span>{user?.full_name}</span>
-          <button type="button" onClick={logout} className="btn-secondary">
-            Sign Out
-          </button>
-        </div>
-      </header>
-      <main className="route-container">{children}</main>
-    </div>
+    <AppShell user={user} roles={roles} onLogout={logout}>
+      {children}
+    </AppShell>
   );
 }

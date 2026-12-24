@@ -1,12 +1,26 @@
+import { authorizedRequest } from "../lib/apiClient";
 import { config } from "../lib/config";
 
 export async function getDashboardSummary(accessToken) {
-  const response = await fetch(`${config.apiBaseUrl}/api/v1/dashboard/summary`, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${accessToken}` },
+  return authorizedRequest(
+    `${config.apiBaseUrl}/api/v1/dashboard/summary`,
+    accessToken,
+    { method: "GET" }
+  );
+}
+
+export async function getDashboardActivities(
+  accessToken,
+  page = 1,
+  pageSize = 8
+) {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
   });
-  if (!response.ok) {
-    throw new Error("Failed to load dashboard analytics.");
-  }
-  return response.json();
+  return authorizedRequest(
+    `${config.apiBaseUrl}/api/v1/dashboard/activities?${params.toString()}`,
+    accessToken,
+    { method: "GET" }
+  );
 }

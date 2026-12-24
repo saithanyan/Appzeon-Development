@@ -1,6 +1,7 @@
 """Role-scoped dashboard analytics computed from live PostgreSQL records."""
 
 from datetime import date
+import math
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -9,10 +10,50 @@ from app.dependencies.auth import AuthenticatedPrincipal
 from app.models import ActivityLog, Project, ProjectMember, Task, User
 from app.schemas.dashboard import (
     DashboardSummaryResponse,
+    PaginatedActivityLogsResponse,
     PriorityBreakdown,
     StatusBreakdown,
 )
 from app.schemas.task import ActivityLogResponse
+
+
+def _build_activity_query(principal: AuthenticatedPrincipal):
+    """Build role-scoped ActivityLog + actor User query ordered newest-first."""
+    is_admin = "ADMIN" in principal.roles
+    is_pm = "PROJECT_MANAGER" in principal.roles
+
+    act_query = (
+        select(ActivityLog, User)
+        .join(User, ActivityLog.user_id == User.id)
+        .order_by(ActivityLog.created_at.desc())
+    )
+    if not is_admin:
+        if is_pm:
+            managed_ids = select(Project.id).where(
+                Project.project_manager_id == principal.user.id
+            )
+            act_query = act_query.where(ActivityLog.project_id.in_(managed_ids))
+        else:
+            act_query = act_query.where(ActivityLog.user_id == principal.user.id)
+    return act_query
+
+
+def _serialize_activity_rows(act_rows) -> list[ActivityLogResponse]:
+    """Serialize (ActivityLog, User) tuples to ActivityLogResponse items."""
+    return [
+        ActivityLogResponse(
+            id=log.id,
+            user_id=log.user_id,
+            actor_name=actor.full_name,
+            actor_email=actor.email,
+            project_id=log.project_id,
+            task_id=log.task_id,
+            action=log.action,
+            description=log.description,
+            created_at=log.created_at,
+        )
+        for log, actor in act_rows
+    ]
 
 
 def get_dashboard_summary(
@@ -92,36 +133,8 @@ def get_dashboard_summary(
     )
 
     # Recent activities scoped by role
-    act_query = (
-        select(ActivityLog, User)
-        .join(User, ActivityLog.user_id == User.id)
-        .order_by(ActivityLog.created_at.desc())
-        .limit(12)
-    )
-    if not is_admin:
-        if is_pm:
-            managed_ids = select(Project.id).where(
-                Project.project_manager_id == principal.user.id
-            )
-            act_query = act_query.where(ActivityLog.project_id.in_(managed_ids))
-        else:
-            act_query = act_query.where(ActivityLog.user_id == principal.user.id)
-
-    act_rows = db.execute(act_query).all()
-    recent_activities = [
-        ActivityLogResponse(
-            id=log.id,
-            user_id=log.user_id,
-            actor_name=actor.full_name,
-            actor_email=actor.email,
-            project_id=log.project_id,
-            task_id=log.task_id,
-            action=log.action,
-            description=log.description,
-            created_at=log.created_at,
-        )
-        for log, actor in act_rows
-    ]
+    act_rows = db.execute(_build_activity_query(principal).limit(12)).all()
+    recent_activities = _serialize_activity_rows(act_rows)
 
     total_users = None
     active_users = None
@@ -157,4 +170,26 @@ def get_dashboard_summary(
         recent_activities=recent_activities,
         total_users=total_users,
         active_users=active_users,
+    )
+
+
+def list_recent_activities(
+    db: Session,
+    principal: AuthenticatedPrincipal,
+    page: int = 1,
+    page_size: int = 10,
+) -> PaginatedActivityLogsResponse:
+    """Return paginated role-scoped activity logs ordered newest-first."""
+    base_query = _build_activity_query(principal)
+    total = db.scalar(select(func.count()).select_from(base_query.subquery())) or 0
+    total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    offset = (page - 1) * page_size
+    rows = db.execute(base_query.offset(offset).limit(page_size)).all()
+
+    return PaginatedActivityLogsResponse(
+        items=_serialize_activity_rows(rows),
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
     )

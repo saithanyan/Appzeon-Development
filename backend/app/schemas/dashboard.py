@@ -40,3 +40,13 @@ class DashboardSummaryResponse(BaseModel):
     recent_activities: List[ActivityLogResponse]
     total_users: Optional[int] = None
     active_users: Optional[int] = None
+
+
+class PaginatedActivityLogsResponse(BaseModel):
+    """Paginated activity log listing response."""
+
+    items: List[ActivityLogResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int

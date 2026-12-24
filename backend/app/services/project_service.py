@@ -12,6 +12,7 @@ from app.models import (
     ActivityLog,
     Project,
     ProjectMember,
+    Task,
     User,
     VALID_PROJECT_STATUSES,
 )
@@ -321,6 +322,27 @@ def remove_member_from_project(
         )
 
     member = db.get(User, user_id)
+    open_tasks = db.scalars(
+        select(Task).where(
+            Task.project_id == project.id,
+            Task.assigned_to == user_id,
+            Task.status != "DONE",
+        )
+    ).all()
+    for open_task in open_tasks:
+        open_task.assigned_to = None
+        record_activity(
+            db,
+            user_id=actor.id,
+            project_id=project.id,
+            task_id=open_task.id,
+            action="TASK_ASSIGNED",
+            description=(
+                f"Unassigned task '{open_task.title}' after removing "
+                f"{member.email if member else user_id} from project '{project.name}'."
+            ),
+        )
+
     db.delete(membership)
     record_activity(
         db,

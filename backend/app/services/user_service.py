@@ -70,23 +70,28 @@ def list_users(
     query = query.order_by(User.created_at.desc())
 
     if role is not None:
-        # Role authority lives in Keycloak; filter matching users before paginating.
-        candidates = db.scalars(query).all()
-        matched: list[UserResponse] = []
-        for candidate in candidates:
-            kc_roles = keycloak_admin.get_user_realm_roles(candidate.keycloak_user_id)
-            if role in kc_roles:
-                matched.append(_to_user_response(candidate, kc_roles))
-        total = len(matched)
-        total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
-        offset = (page - 1) * page_size
-        return PaginatedUsersResponse(
-            items=matched[offset : offset + page_size],
-            total=total,
-            page=page,
-            page_size=page_size,
-            total_pages=total_pages,
-        )
+        get_role_ids_fn = getattr(keycloak_admin, "get_role_member_ids", None)
+        role_member_ids = get_role_ids_fn(role) if callable(get_role_ids_fn) else None
+        if role_member_ids is not None:
+            query = query.where(User.keycloak_user_id.in_(role_member_ids))
+        else:
+            # Fallback when role-member batch lookup is unavailable (e.g., unit test fakes).
+            candidates = db.scalars(query).all()
+            matched: list[UserResponse] = []
+            for candidate in candidates:
+                kc_roles = keycloak_admin.get_user_realm_roles(candidate.keycloak_user_id)
+                if role in kc_roles:
+                    matched.append(_to_user_response(candidate, kc_roles))
+            total = len(matched)
+            total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+            offset = (page - 1) * page_size
+            return PaginatedUsersResponse(
+                items=matched[offset : offset + page_size],
+                total=total,
+                page=page,
+                page_size=page_size,
+                total_pages=total_pages,
+            )
 
     count_query = select(func.count()).select_from(query.subquery())
     total = db.scalar(count_query) or 0

@@ -1,5 +1,6 @@
 """Server-side Keycloak Admin REST API client."""
 
+import time
 from typing import List, Optional, Tuple
 
 import httpx
@@ -29,8 +30,14 @@ class KeycloakAdminClient:
     def __init__(self) -> None:
         self.base_url = settings.KEYCLOAK_SERVER_URL.rstrip("/")
         self.realm = settings.KEYCLOAK_REALM
+        self._admin_token: Optional[str] = None
+        self._admin_token_expires_at: float = 0.0
 
     def _get_admin_token(self) -> str:
+        now = time.monotonic()
+        if self._admin_token and now < self._admin_token_expires_at:
+            return self._admin_token
+
         if not settings.KEYCLOAK_ADMIN or not settings.KEYCLOAK_ADMIN_PASSWORD:
             raise KeycloakAdminError(
                 "Keycloak admin credentials are not configured.",
@@ -48,8 +55,15 @@ class KeycloakAdminClient:
                 timeout=10.0,
             )
             response.raise_for_status()
-            return response.json()["access_token"]
+            data = response.json()
+            token = data["access_token"]
+            expires_in = float(data.get("expires_in", 60))
+            self._admin_token = token
+            self._admin_token_expires_at = now + max(10.0, expires_in - 15.0)
+            return token
         except httpx.HTTPError as exc:
+            self._admin_token = None
+            self._admin_token_expires_at = 0.0
             raise KeycloakAdminError(
                 "Failed to authenticate with Keycloak Admin API.",
                 status_code=502,
@@ -193,6 +207,24 @@ class KeycloakAdminClient:
                 "Failed to update user status in Keycloak.",
                 status_code=502,
             ) from exc
+
+    def get_role_member_ids(self, role_name: str) -> Optional[set[str]]:
+        """Return Keycloak user IDs assigned to a realm role, or None on lookup failure."""
+        if role_name not in ALLOWED_REALM_ROLES:
+            return set()
+        try:
+            response = httpx.get(
+                f"{self.base_url}/admin/realms/{self.realm}/roles/{role_name}/users",
+                params={"max": 1000},
+                headers=self._headers(),
+                timeout=10.0,
+            )
+            if response.status_code == 404:
+                return set()
+            response.raise_for_status()
+            return {str(u["id"]) for u in response.json() if u.get("id")}
+        except (httpx.HTTPError, KeycloakAdminError):
+            return None
 
     def get_user_realm_roles(self, keycloak_user_id: str) -> List[str]:
         """Return APPZEON realm roles assigned to a Keycloak user."""

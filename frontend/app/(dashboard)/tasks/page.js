@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import ProtectedRoute from "../../../components/ProtectedRoute";
+import ConfirmModal from "../../../components/ui/ConfirmModal";
+import { PlusIcon } from "../../../components/ui/Icons";
+import StatusBadge from "../../../components/ui/StatusBadge";
+import { useToast } from "../../../components/ui/ToastProvider";
 import { useAuth } from "../../../hooks/useAuth";
 import { getProject, listProjects } from "../../../services/projectService";
 import {
@@ -11,14 +15,23 @@ import {
   getTask,
   listTasks,
   reviewTask,
+  updateTask,
   updateTaskStatus,
 } from "../../../services/taskService";
 
 const TASK_STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE", "BLOCKED"];
 const TASK_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
 
+function getInitials(name = "") {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 function TasksContent() {
   const { accessToken, roles, user } = useAuth();
+  const toast = useToast();
   const isAdmin = roles.includes("ADMIN");
   const isPM = roles.includes("PROJECT_MANAGER");
   const isDeveloper = roles.includes("DEVELOPER");
@@ -54,11 +67,24 @@ function TasksContent() {
   const [newDueDate, setNewDueDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  // Edit Task Metadata state
+  const [editingTaskId, setEditingTaskId] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editPriority, setEditPriority] = useState("MEDIUM");
+  const [editDueDate, setEditDueDate] = useState("");
+  const [editAssigneeId, setEditAssigneeId] = useState("");
+  const [editMembers, setEditMembers] = useState([]);
+  const [editSubmitting, setEditSubmitting] = useState(false);
+
   // Detail interaction state
   const [commentText, setCommentText] = useState("");
   const [progressInput, setProgressInput] = useState(1);
   const [blockerReason, setBlockerReason] = useState("");
   const [reviewComment, setReviewComment] = useState("");
+
+  // Confirmation modal state
+  const [confirmState, setConfirmState] = useState({ open: false, busy: false });
 
   const loadTasks = useCallback(async () => {
     if (!accessToken) return;
@@ -105,6 +131,7 @@ function TasksContent() {
 
   async function handleCreateSubmit(event) {
     event.preventDefault();
+    if (submitting) return;
     if (!newProjectId || newTitle.trim().length < 2) {
       setError("Please select a project and enter a valid task title.");
       return;
@@ -122,6 +149,7 @@ function TasksContent() {
         progress_percentage: 0,
         due_date: newDueDate || null,
       });
+      toast.success(`Task "${newTitle.trim()}" created.`);
       setNewTitle("");
       setNewDescription("");
       setNewAssigneeId("");
@@ -131,9 +159,70 @@ function TasksContent() {
       setPage(1);
       await loadTasks();
     } catch (err) {
-      setError(err.message || "Failed to create task.");
+      const msg = err.message || "Failed to create task.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function startEditTask(task) {
+    setError(null);
+    setShowCreateForm(false);
+    setEditingTaskId(task.id);
+    setEditTitle(task.title || "");
+    setEditDescription(task.description || "");
+    setEditPriority(task.priority || "MEDIUM");
+    setEditDueDate(task.due_date || "");
+    setEditAssigneeId(task.assigned_to || "");
+    setEditMembers([]);
+
+    getProject(accessToken, task.project_id)
+      .then((detail) => setEditMembers(detail.members || []))
+      .catch(() => setEditMembers([]));
+  }
+
+  function cancelEditTask() {
+    setEditingTaskId(null);
+    setEditTitle("");
+    setEditDescription("");
+    setEditPriority("MEDIUM");
+    setEditDueDate("");
+    setEditAssigneeId("");
+    setEditMembers([]);
+  }
+
+  async function handleEditSubmit(event) {
+    event.preventDefault();
+    if (!editingTaskId || editSubmitting) return;
+    if (editTitle.trim().length < 2) {
+      setError("Task title must be at least 2 characters.");
+      return;
+    }
+
+    setEditSubmitting(true);
+    setError(null);
+    try {
+      const updated = await updateTask(accessToken, editingTaskId, {
+        title: editTitle.trim(),
+        description: editDescription.trim() || null,
+        priority: editPriority,
+        due_date: editDueDate || null,
+        assigned_to: editAssigneeId || null,
+      });
+      if (selectedTask?.id === editingTaskId) {
+        setSelectedTask(updated);
+      }
+      toast.success(`Task "${updated.title}" updated.`);
+      cancelEditTask();
+      await loadTasks();
+    } catch (err) {
+      const msg = err.message || "Failed to update task.";
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setEditSubmitting(false);
     }
   }
 
@@ -146,7 +235,7 @@ function TasksContent() {
       setBlockerReason("");
       setReviewComment("");
     } catch (err) {
-      setError(err.message || "Failed to load task details.");
+      toast.error(err.message || "Failed to load task details.");
     }
   }
 
@@ -158,9 +247,12 @@ function TasksContent() {
         setSelectedTask(updated);
         setProgressInput(updated.progress_percentage || 1);
       }
+      toast.success(`Task updated (${updated.status.replace(/_/g, " ")} · ${updated.progress_percentage}%).`);
       await loadTasks();
     } catch (err) {
-      setError(err.message || "Failed to update task.");
+      const msg = err.message || "Failed to update task.";
+      setError(msg);
+      toast.error(msg);
     }
   }
 
@@ -170,23 +262,41 @@ function TasksContent() {
       const updated = await reviewTask(accessToken, taskId, action, reviewComment.trim());
       setSelectedTask(updated);
       setReviewComment("");
+      toast.success(
+        action === "APPROVE"
+          ? "Task approved and marked Done."
+          : "Task rejected and returned to In Progress."
+      );
       await loadTasks();
     } catch (err) {
-      setError(err.message || "Failed to submit task review.");
+      const msg = err.message || "Failed to submit task review.";
+      setError(msg);
+      toast.error(msg);
     }
   }
 
-  async function handleDeleteTask(taskId) {
-    setError(null);
-    try {
-      await deleteTask(accessToken, taskId);
-      if (selectedTask?.id === taskId) {
-        setSelectedTask(null);
-      }
-      await loadTasks();
-    } catch (err) {
-      setError(err.message || "Failed to delete task.");
-    }
+  function requestDeleteTask(task) {
+    setConfirmState({
+      open: true,
+      busy: false,
+      title: "Delete Task",
+      message: `Are you sure you want to delete "${task.title}"?`,
+      confirmLabel: "Delete Task",
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, busy: true }));
+        try {
+          await deleteTask(accessToken, task.id);
+          if (selectedTask?.id === task.id) setSelectedTask(null);
+          if (editingTaskId === task.id) cancelEditTask();
+          toast.success(`Task "${task.title}" deleted.`);
+          setConfirmState({ open: false, busy: false });
+          await loadTasks();
+        } catch (err) {
+          toast.error(err.message || "Failed to delete task.");
+          setConfirmState({ open: false, busy: false });
+        }
+      },
+    });
   }
 
   async function handleCommentSubmit(event) {
@@ -198,8 +308,9 @@ function TasksContent() {
       setCommentText("");
       const updated = await getTask(accessToken, selectedTask.id);
       setSelectedTask(updated);
+      toast.success("Comment posted.");
     } catch (err) {
-      setError(err.message || "Failed to post comment.");
+      toast.error(err.message || "Failed to post comment.");
     }
   }
 
@@ -207,16 +318,27 @@ function TasksContent() {
     selectedTask && isDeveloper && selectedTask.assigned_to === user?.id;
 
   return (
-    <section>
+    <section className="dashboard-stack">
       <div className="page-header">
-        <h1>Tasks</h1>
+        <div>
+          <h1>Tasks</h1>
+          <p className="page-subtitle">
+            Track work progress, review submissions, and collaborate on deliverables
+          </p>
+        </div>
         {isPMOrAdmin && (
           <button
             type="button"
             className="btn-primary"
-            onClick={() => setShowCreateForm((prev) => !prev)}
+            onClick={() => {
+              cancelEditTask();
+              setShowCreateForm((prev) => !prev);
+            }}
           >
-            {showCreateForm ? "Cancel" : "Create Task"}
+            <PlusIcon size={16} />
+            <span style={{ marginLeft: "0.375rem" }}>
+              {showCreateForm ? "Close Form" : "Create Task"}
+            </span>
           </button>
         )}
       </div>
@@ -224,86 +346,100 @@ function TasksContent() {
       {error && <p className="auth-error">{error}</p>}
 
       {isPMOrAdmin && showCreateForm && (
-        <form className="info-card form-grid" onSubmit={handleCreateSubmit}>
-          <h2>Create Task</h2>
-          <div className="form-row">
-            <label htmlFor="task-project">Project</label>
-            <select
-              id="task-project"
-              value={newProjectId}
-              onChange={(e) => {
-                setNewProjectId(e.target.value);
-                setNewAssigneeId("");
-              }}
-              required
+        <form className="panel-card" onSubmit={handleCreateSubmit}>
+          <div className="panel-header">
+            <div>
+              <h2>Create Task</h2>
+              <p className="panel-subtitle">Assign a new deliverable to a project member</p>
+            </div>
+          </div>
+          <div className="form-grid-2">
+            <div className="form-row">
+              <label htmlFor="task-project">Project</label>
+              <select
+                id="task-project"
+                value={newProjectId}
+                onChange={(e) => {
+                  setNewProjectId(e.target.value);
+                  setNewAssigneeId("");
+                }}
+                required
+              >
+                <option value="">Select a project...</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label htmlFor="task-assignee">Assign To (Project Member)</label>
+              <select
+                id="task-assignee"
+                value={newAssigneeId}
+                onChange={(e) => setNewAssigneeId(e.target.value)}
+              >
+                <option value="">Unassigned</option>
+                {projectMembers.map((m) => (
+                  <option key={m.user_id} value={m.user_id}>
+                    {m.full_name} ({m.email})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row form-span-2">
+              <label htmlFor="task-title">Title</label>
+              <input
+                id="task-title"
+                type="text"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                required
+                minLength={2}
+              />
+            </div>
+            <div className="form-row form-span-2">
+              <label htmlFor="task-desc">Description</label>
+              <input
+                id="task-desc"
+                type="text"
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value)}
+              />
+            </div>
+            <div className="form-row">
+              <label htmlFor="task-priority">Priority</label>
+              <select
+                id="task-priority"
+                value={newPriority}
+                onChange={(e) => setNewPriority(e.target.value)}
+              >
+                {TASK_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label htmlFor="task-due">Due Date</label>
+              <input
+                id="task-due"
+                type="date"
+                value={newDueDate}
+                onChange={(e) => setNewDueDate(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="form-actions" style={{ marginTop: "1rem" }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowCreateForm(false)}
             >
-              <option value="">Select a project...</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="form-row">
-            <label htmlFor="task-title">Title</label>
-            <input
-              id="task-title"
-              type="text"
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              required
-              minLength={2}
-            />
-          </div>
-          <div className="form-row">
-            <label htmlFor="task-desc">Description</label>
-            <input
-              id="task-desc"
-              type="text"
-              value={newDescription}
-              onChange={(e) => setNewDescription(e.target.value)}
-            />
-          </div>
-          <div className="form-row">
-            <label htmlFor="task-assignee">Assign To (Project Member)</label>
-            <select
-              id="task-assignee"
-              value={newAssigneeId}
-              onChange={(e) => setNewAssigneeId(e.target.value)}
-            >
-              <option value="">Unassigned</option>
-              {projectMembers.map((m) => (
-                <option key={m.user_id} value={m.user_id}>
-                  {m.full_name} ({m.email})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="form-row">
-            <label htmlFor="task-priority">Priority</label>
-            <select
-              id="task-priority"
-              value={newPriority}
-              onChange={(e) => setNewPriority(e.target.value)}
-            >
-              {TASK_PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="form-row">
-            <label htmlFor="task-due">Due Date</label>
-            <input
-              id="task-due"
-              type="date"
-              value={newDueDate}
-              onChange={(e) => setNewDueDate(e.target.value)}
-            />
-          </div>
-          <div className="form-actions">
+              Cancel
+            </button>
             <button type="submit" disabled={submitting} className="btn-primary">
               {submitting ? "Creating..." : "Create Task"}
             </button>
@@ -311,160 +447,303 @@ function TasksContent() {
         </form>
       )}
 
-      <div className="toolbar">
-        <input
-          type="search"
-          placeholder="Search tasks by title..."
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-        />
-        <select
-          aria-label="Filter by project"
-          value={projectFilter}
-          onChange={(e) => {
-            setProjectFilter(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">All Projects</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by status"
-          value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">All Statuses</option>
-          {TASK_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by priority"
-          value={priorityFilter}
-          onChange={(e) => {
-            setPriorityFilter(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">All Priorities</option>
-          {TASK_PRIORITIES.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Sort tasks"
-          value={sortBy}
-          onChange={(e) => {
-            setSortBy(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="created_at_desc">Newest First</option>
-          <option value="due_date_asc">Due Date (Earliest)</option>
-          <option value="due_date_desc">Due Date (Latest)</option>
-        </select>
-      </div>
-
-      {loading ? (
-        <div className="info-card">Loading tasks...</div>
-      ) : tasksData.items.length === 0 ? (
-        <div className="info-card">No tasks found.</div>
-      ) : (
-        <div className="table-wrapper">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Title</th>
-                <th>Project</th>
-                <th>Assignee</th>
-                <th>Priority</th>
-                <th>Status</th>
-                <th>Progress</th>
-                <th>Due Date</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tasksData.items.map((t) => (
-                <tr key={t.id}>
-                  <td>
-                    {t.title}{" "}
-                    {t.is_overdue && (
-                      <span className="badge badge-inactive">OVERDUE</span>
-                    )}
-                  </td>
-                  <td>{t.project_name}</td>
-                  <td>{t.assignee ? t.assignee.full_name : "Unassigned"}</td>
-                  <td>{t.priority}</td>
-                  <td>{t.status}</td>
-                  <td>{t.progress_percentage}%</td>
-                  <td>{t.due_date || "—"}</td>
-                  <td className="auth-actions">
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      onClick={() => handleSelectTask(t.id)}
-                    >
-                      Details
-                    </button>
-                    {isPMOrAdmin && (
-                      <button
-                        type="button"
-                        className="btn-danger btn-sm"
-                        onClick={() => handleDeleteTask(t.id)}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {isPMOrAdmin && editingTaskId && (
+        <form className="panel-card" onSubmit={handleEditSubmit}>
+          <div className="panel-header">
+            <div>
+              <h2>Edit Task Metadata</h2>
+              <p className="panel-subtitle">Update task details, priority, deadline, or assignee</p>
+            </div>
+          </div>
+          <div className="form-grid-2">
+            <div className="form-row form-span-2">
+              <label htmlFor="edit-task-title">Title</label>
+              <input
+                id="edit-task-title"
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                required
+                minLength={2}
+              />
+            </div>
+            <div className="form-row form-span-2">
+              <label htmlFor="edit-task-desc">Description</label>
+              <input
+                id="edit-task-desc"
+                type="text"
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+              />
+            </div>
+            <div className="form-row">
+              <label htmlFor="edit-task-priority">Priority</label>
+              <select
+                id="edit-task-priority"
+                value={editPriority}
+                onChange={(e) => setEditPriority(e.target.value)}
+              >
+                {TASK_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label htmlFor="edit-task-due">Due Date</label>
+              <input
+                id="edit-task-due"
+                type="date"
+                value={editDueDate}
+                onChange={(e) => setEditDueDate(e.target.value)}
+              />
+            </div>
+            <div className="form-row form-span-2">
+              <label htmlFor="edit-task-assignee">Assign To (Project Member)</label>
+              <select
+                id="edit-task-assignee"
+                value={editAssigneeId}
+                onChange={(e) => setEditAssigneeId(e.target.value)}
+              >
+                <option value="">Unassigned</option>
+                {editMembers.map((m) => (
+                  <option key={m.user_id} value={m.user_id}>
+                    {m.full_name} ({m.email})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="form-actions" style={{ marginTop: "1rem" }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={editSubmitting}
+              onClick={cancelEditTask}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editSubmitting}
+              className="btn-primary"
+            >
+              {editSubmitting ? "Saving..." : "Save Changes"}
+            </button>
+          </div>
+        </form>
       )}
 
-      <div className="pagination">
-        <button
-          type="button"
-          className="btn-secondary btn-sm"
-          disabled={page <= 1}
-          onClick={() => setPage((p) => Math.max(1, p - 1))}
-        >
-          Previous
-        </button>
-        <span>
-          Page {tasksData.page} of {tasksData.total_pages} ({tasksData.total} total)
-        </span>
-        <button
-          type="button"
-          className="btn-secondary btn-sm"
-          disabled={page >= tasksData.total_pages}
-          onClick={() => setPage((p) => p + 1)}
-        >
-          Next
-        </button>
+      <div className="panel-card">
+        <div className="toolbar" style={{ marginTop: 0 }}>
+          <input
+            type="search"
+            placeholder="Search tasks by title..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+          />
+          <select
+            aria-label="Filter by project"
+            value={projectFilter}
+            onChange={(e) => {
+              setProjectFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All Projects</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All Statuses</option>
+            {TASK_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s.replace(/_/g, " ")}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by priority"
+            value={priorityFilter}
+            onChange={(e) => {
+              setPriorityFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All Priorities</option>
+            {TASK_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Sort tasks"
+            value={sortBy}
+            onChange={(e) => {
+              setSortBy(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="created_at_desc">Newest First</option>
+            <option value="due_date_asc">Due Date (Earliest)</option>
+            <option value="due_date_desc">Due Date (Latest)</option>
+          </select>
+        </div>
+
+        {loading ? (
+          <div className="skeleton-card" style={{ border: "none", padding: "1rem 0" }}>
+            <div className="skeleton-line skeleton-lg" />
+            <div className="skeleton-line skeleton-sm" />
+            <div className="skeleton-line skeleton-xs" />
+          </div>
+        ) : tasksData.items.length === 0 ? (
+          <div className="empty-state">
+            <p>No tasks match your current filters.</p>
+          </div>
+        ) : (
+          <div className="table-wrapper" style={{ boxShadow: "none" }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Project</th>
+                  <th>Assignee</th>
+                  <th>Priority</th>
+                  <th>Status</th>
+                  <th>Progress</th>
+                  <th>Due Date</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tasksData.items.map((t) => (
+                  <tr key={t.id}>
+                    <td>
+                      <div style={{ fontWeight: 600, color: "var(--color-primary)" }}>
+                        {t.title}
+                      </div>
+                      {t.is_overdue && (
+                        <div style={{ marginTop: "0.25rem" }}>
+                          <StatusBadge value="OVERDUE" label="OVERDUE" />
+                        </div>
+                      )}
+                    </td>
+                    <td>{t.project_name}</td>
+                    <td>
+                      {t.assignee ? (
+                        <span className="user-cell">
+                          <span className="mini-avatar" aria-hidden="true">
+                            {getInitials(t.assignee.full_name)}
+                          </span>
+                          <span>{t.assignee.full_name}</span>
+                        </span>
+                      ) : (
+                        <span style={{ color: "var(--color-text-subtle)" }}>Unassigned</span>
+                      )}
+                    </td>
+                    <td>
+                      <StatusBadge value={t.priority} />
+                    </td>
+                    <td>
+                      <StatusBadge value={t.status} />
+                    </td>
+                    <td>
+                      <div className="progress-cell">
+                        <div className="progress-track">
+                          <div
+                            className={`progress-fill ${t.progress_percentage === 100 ? "progress-fill-done" : ""}`}
+                            style={{ width: `${t.progress_percentage}%` }}
+                          />
+                        </div>
+                        <span className="progress-text">{t.progress_percentage}%</span>
+                      </div>
+                    </td>
+                    <td style={{ whiteSpace: "nowrap", fontSize: "0.8125rem", color: "var(--color-text-muted)" }}>
+                      {t.due_date || "—"}
+                    </td>
+                    <td>
+                      <div className="table-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() => handleSelectTask(t.id)}
+                        >
+                          Details
+                        </button>
+                        {isPMOrAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => startEditTask(t)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-danger btn-sm"
+                              onClick={() => requestDeleteTask(t)}
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="pagination">
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            Previous
+          </button>
+          <span>
+            Page {tasksData.page} of {tasksData.total_pages} ({tasksData.total} total)
+          </span>
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={page >= tasksData.total_pages}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </button>
+        </div>
       </div>
 
       {selectedTask && (
-        <div className="info-card">
-          <div className="page-header">
-            <h2>{selectedTask.title}</h2>
+        <div className="panel-card">
+          <div className="panel-header">
+            <div>
+              <h2>{selectedTask.title}</h2>
+              <p className="panel-subtitle">
+                {selectedTask.description || "No description provided."}
+              </p>
+            </div>
             <button
               type="button"
               className="btn-secondary btn-sm"
@@ -473,16 +752,44 @@ function TasksContent() {
               Close
             </button>
           </div>
-          <p>{selectedTask.description || "No description provided."}</p>
-          <p>
-            <strong>Project:</strong> {selectedTask.project_name} |{" "}
-            <strong>Status:</strong> {selectedTask.status} |{" "}
-            <strong>Progress:</strong> {selectedTask.progress_percentage}% |{" "}
-            <strong>Priority:</strong> {selectedTask.priority} |{" "}
-            <strong>Due:</strong> {selectedTask.due_date || "—"}
-          </p>
 
-          {/* Developer Lifecycle & Progress Controls */}
+          <div className="detail-grid">
+            <div className="detail-kv">
+              <span className="detail-k">Project</span>
+              <span className="detail-v">{selectedTask.project_name}</span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-k">Status</span>
+              <span className="detail-v">
+                <StatusBadge value={selectedTask.status} />
+              </span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-k">Priority</span>
+              <span className="detail-v">
+                <StatusBadge value={selectedTask.priority} />
+              </span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-k">Progress</span>
+              <span className="detail-v">
+                <div className="progress-cell">
+                  <div className="progress-track">
+                    <div
+                      className={`progress-fill ${selectedTask.progress_percentage === 100 ? "progress-fill-done" : ""}`}
+                      style={{ width: `${selectedTask.progress_percentage}%` }}
+                    />
+                  </div>
+                  <span className="progress-text">{selectedTask.progress_percentage}%</span>
+                </div>
+              </span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-k">Due Date</span>
+              <span className="detail-v">{selectedTask.due_date || "—"}</span>
+            </div>
+          </div>
+
           {isAssignedDev && selectedTask.status === "TODO" && (
             <div className="toolbar">
               <button
@@ -502,7 +809,9 @@ function TasksContent() {
 
           {isAssignedDev && selectedTask.status === "IN_PROGRESS" && (
             <div className="toolbar">
-              <label htmlFor="detail-progress">Progress (1–99%):</label>
+              <label htmlFor="detail-progress" style={{ fontWeight: 600, fontSize: "0.875rem" }}>
+                Progress (1–99%):
+              </label>
               <input
                 id="detail-progress"
                 type="number"
@@ -510,6 +819,7 @@ function TasksContent() {
                 max={99}
                 value={progressInput}
                 onChange={(e) => setProgressInput(Number(e.target.value))}
+                style={{ maxWidth: "6rem", flex: "0 0 auto" }}
               />
               <button
                 type="button"
@@ -538,7 +848,6 @@ function TasksContent() {
             </div>
           )}
 
-          {/* Blocker Controls (TODO / IN_PROGRESS -> BLOCKED, BLOCKED -> IN_PROGRESS) */}
           {(isAssignedDev || isPMOrAdmin) &&
             (selectedTask.status === "TODO" ||
               selectedTask.status === "IN_PROGRESS") && (
@@ -588,7 +897,6 @@ function TasksContent() {
               </div>
             )}
 
-          {/* Project Manager / Admin Review Controls for IN_REVIEW */}
           {isPMOrAdmin && selectedTask.status === "IN_REVIEW" && (
             <div className="toolbar">
               <input
@@ -614,15 +922,24 @@ function TasksContent() {
             </div>
           )}
 
-          <h3>Comments ({selectedTask.comments.length})</h3>
+          <h3 style={{ marginTop: "1rem" }}>
+            Comments ({selectedTask.comments.length})
+          </h3>
           {selectedTask.comments.length === 0 ? (
-            <p>No comments yet.</p>
+            <p style={{ color: "var(--color-text-subtle)", fontSize: "0.875rem", marginTop: "0.5rem" }}>
+              No comments yet.
+            </p>
           ) : (
             <ul className="activity-list">
               {selectedTask.comments.map((c) => (
                 <li key={c.id} className="activity-item">
-                  <div>
-                    <strong>{c.author_name}</strong>: {c.content}
+                  <div className="user-cell">
+                    <span className="mini-avatar" aria-hidden="true">
+                      {getInitials(c.author_name)}
+                    </span>
+                    <div>
+                      <strong>{c.author_name}</strong>: {c.content}
+                    </div>
                   </div>
                   <span className="activity-time">
                     {new Date(c.created_at).toLocaleString()}
@@ -645,25 +962,44 @@ function TasksContent() {
             </button>
           </form>
 
-          <h3>Activity History ({selectedTask.activities.length})</h3>
+          <h3 style={{ marginTop: "1rem" }}>
+            Activity History ({selectedTask.activities.length})
+          </h3>
           {selectedTask.activities.length === 0 ? (
-            <p>No activity recorded.</p>
+            <p style={{ color: "var(--color-text-subtle)", fontSize: "0.875rem", marginTop: "0.5rem" }}>
+              No activity recorded.
+            </p>
           ) : (
-            <ul className="activity-list">
+            <ol className="timeline-list" style={{ marginTop: "0.75rem" }}>
               {selectedTask.activities.map((a) => (
-                <li key={a.id} className="activity-item">
-                  <div>
-                    <strong>{a.actor_name}</strong> — {a.description}
+                <li key={a.id} className="timeline-item">
+                  <span className="timeline-dot timeline-dot-accent" aria-hidden="true" />
+                  <div className="timeline-body">
+                    <div className="timeline-top">
+                      <span className="timeline-actor">{a.actor_name}</span>
+                      <span className="timeline-action timeline-action-accent">{a.action}</span>
+                      <span className="timeline-time">
+                        {new Date(a.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="timeline-desc">{a.description}</p>
                   </div>
-                  <span className="activity-time">
-                    {new Date(a.created_at).toLocaleString()}
-                  </span>
                 </li>
               ))}
-            </ul>
+            </ol>
           )}
         </div>
       )}
+
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title || "Confirm Action"}
+        message={confirmState.message || ""}
+        confirmLabel={confirmState.confirmLabel || "Confirm"}
+        busy={confirmState.busy}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState({ open: false, busy: false })}
+      />
     </section>
   );
 }

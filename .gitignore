@@ -39,3 +39,6 @@ next-env.d.ts
 *.swo
 .DS_Store
 Thumbs.db
+
+# Startup/Shutdown runtime state
+.appzeon-run/

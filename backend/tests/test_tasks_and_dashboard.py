@@ -350,3 +350,74 @@ def test_task_lifecycle_progress_rbac_review_blockers_and_analytics(
     assert dev2_dash["total_tasks"] == 1
     assert dev2_dash["average_task_progress"] == 0.0
     assert dev2_dash["completion_percentage"] == 0.0
+
+    # Paginated Recent Activities endpoint
+    act_p1_res = task_client.get(
+        "/api/v1/dashboard/activities?page=1&page_size=2", headers=admin_h
+    )
+    assert act_p1_res.status_code == 200
+    act_p1 = act_p1_res.json()
+    assert act_p1["page"] == 1
+    assert act_p1["page_size"] == 2
+    assert act_p1["total"] >= 6
+    assert act_p1["total_pages"] >= 3
+    assert len(act_p1["items"]) == 2
+
+    act_p2_res = task_client.get(
+        "/api/v1/dashboard/activities?page=2&page_size=2", headers=admin_h
+    )
+    assert act_p2_res.status_code == 200
+    act_p2 = act_p2_res.json()
+    assert act_p2["page"] == 2
+    assert len(act_p2["items"]) == 2
+    assert act_p2["items"][0]["id"] != act_p1["items"][0]["id"]
+
+    # Dev2 has no personal activity logs yet
+    dev2_acts = task_client.get(
+        "/api/v1/dashboard/activities?page=1&page_size=10", headers=dev2_h
+    ).json()
+    assert dev2_acts["total"] == 0
+    assert dev2_acts["total_pages"] == 1
+    assert dev2_acts["items"] == []
+
+    # Direct status update via PATCH /api/v1/tasks/{task_id} must be rejected (400)
+    assert (
+        task_client.patch(
+            f"/api/v1/tasks/{t2_id}",
+            headers=pm2_h,
+            json={"status": "IN_PROGRESS"},
+        ).status_code
+        == 400
+    )
+    assert (
+        task_client.patch(
+            f"/api/v1/tasks/{t2_id}",
+            headers=pm2_h,
+            json={"status": "BLOCKED"},
+        ).status_code
+        == 400
+    )
+
+    # PM Dashboard Isolation: PM1 sees only Project 1, PM2 sees only Project 2
+    pm1_dash = task_client.get("/api/v1/dashboard/summary", headers=pm1_h).json()
+    assert pm1_dash["total_projects"] == 1
+    assert pm1_dash["total_tasks"] == 1
+    assert pm1_dash["average_task_progress"] == 100.0
+    assert pm1_dash["completion_percentage"] == 100.0
+
+    pm2_dash = task_client.get("/api/v1/dashboard/summary", headers=pm2_h).json()
+    assert pm2_dash["total_projects"] == 1
+    assert pm2_dash["total_tasks"] == 1
+    assert pm2_dash["average_task_progress"] == 0.0
+    assert pm2_dash["completion_percentage"] == 0.0
+
+    pm1_acts = task_client.get(
+        "/api/v1/dashboard/activities?page=1&page_size=50", headers=pm1_h
+    ).json()
+    pm2_acts = task_client.get(
+        "/api/v1/dashboard/activities?page=1&page_size=50", headers=pm2_h
+    ).json()
+    assert pm1_acts["total"] >= 1
+    assert pm2_acts["total"] >= 1
+    assert all(a["project_id"] == p1_id for a in pm1_acts["items"])
+    assert all(a["project_id"] == p2_id for a in pm2_acts["items"])
