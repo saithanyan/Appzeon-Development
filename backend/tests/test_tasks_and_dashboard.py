@@ -233,27 +233,47 @@ def test_task_lifecycle_progress_rbac_review_blockers_and_analytics(
         == 400
     )
 
-    # Blocker workflow: BLOCKED requires reason
+    # Blocker workflow: Developers cannot mark or resolve blockers (403); PM/Admin only
     assert (
         task_client.patch(
             f"/api/v1/tasks/{t1_id}/status",
             headers=dev1_h,
+            json={"status": "BLOCKED", "reason": "Dev should not block"},
+        ).status_code
+        == 403
+    )
+
+    # PM1 marks BLOCKED (requires reason)
+    assert (
+        task_client.patch(
+            f"/api/v1/tasks/{t1_id}/status",
+            headers=pm1_h,
             json={"status": "BLOCKED"},
         ).status_code
         == 400
     )
     blocked = task_client.patch(
         f"/api/v1/tasks/{t1_id}/status",
-        headers=dev1_h,
+        headers=pm1_h,
         json={"status": "BLOCKED", "reason": "Waiting on API spec"},
     )
     assert blocked.status_code == 200
     assert blocked.json()["status"] == "BLOCKED"
 
-    # Resolve blocker -> IN_PROGRESS
+    # Dev1 cannot resolve blocker (403)
+    assert (
+        task_client.patch(
+            f"/api/v1/tasks/{t1_id}/status",
+            headers=dev1_h,
+            json={"status": "IN_PROGRESS", "reason": "Dev cannot unblock"},
+        ).status_code
+        == 403
+    )
+
+    # PM1 resolves blocker -> IN_PROGRESS
     unblocked = task_client.patch(
         f"/api/v1/tasks/{t1_id}/status",
-        headers=dev1_h,
+        headers=pm1_h,
         json={"status": "IN_PROGRESS", "reason": "API spec received"},
     )
     assert unblocked.status_code == 200

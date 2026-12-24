@@ -444,6 +444,11 @@ def update_task_status_for_principal(
                 )
 
         if target_status == "BLOCKED":
+            if "PROJECT_MANAGER" not in principal.roles and "ADMIN" not in principal.roles:
+                raise TaskServiceError(
+                    "Only Project Managers or Admins can mark tasks as BLOCKED.",
+                    status_code=403,
+                )
             reason = (payload.reason or "").strip()
             if not reason:
                 raise TaskServiceError(
@@ -460,6 +465,11 @@ def update_task_status_for_principal(
             )
 
         if old_status == "BLOCKED" and target_status in ("IN_PROGRESS", "TODO"):
+            if "PROJECT_MANAGER" not in principal.roles and "ADMIN" not in principal.roles:
+                raise TaskServiceError(
+                    "Only Project Managers or Admins can resolve task blockers.",
+                    status_code=403,
+                )
             resolution = (payload.reason or "Blocker resolved").strip()
             record_activity(
                 db,

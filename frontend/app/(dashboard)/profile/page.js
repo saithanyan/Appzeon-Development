@@ -1,7 +1,7 @@
 "use client";
 
 import ProtectedRoute from "../../../components/ProtectedRoute";
-import { ShieldIcon, UserIcon } from "../../../components/ui/Icons";
+import { UserIcon } from "../../../components/ui/Icons";
 import StatusBadge from "../../../components/ui/StatusBadge";
 import { useAuth } from "../../../hooks/useAuth";
 
@@ -26,7 +26,7 @@ export default function ProfilePage() {
           <div>
             <h1>Profile</h1>
             <p className="page-subtitle">
-              Your APPZEON workspace account and Keycloak identity details
+              Your APPZEON workspace account details
             </p>
           </div>
         </div>
@@ -54,68 +54,35 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        <div className="charts-grid">
-          <div className="panel-card">
-            <div className="panel-header">
-              <div>
-                <h3>Account Information</h3>
-                <p className="panel-subtitle">Synchronized PostgreSQL profile</p>
-              </div>
-              <span className="metric-icon metric-icon-indigo">
-                <UserIcon size={17} />
-              </span>
+        <div className="panel-card">
+          <div className="panel-header">
+            <div>
+              <h3>Account Information</h3>
+              <p className="panel-subtitle">Workspace profile details</p>
             </div>
-
-            <div className="detail-grid" style={{ marginTop: 0 }}>
-              <div className="detail-kv">
-                <span className="detail-k">Full Name</span>
-                <span className="detail-v">{user?.full_name || "—"}</span>
-              </div>
-              <div className="detail-kv">
-                <span className="detail-k">Email Address</span>
-                <span className="detail-v">{user?.email || "—"}</span>
-              </div>
-              <div className="detail-kv">
-                <span className="detail-k">Username</span>
-                <span className="detail-v">{user?.username || "—"}</span>
-              </div>
-              <div className="detail-kv">
-                <span className="detail-k">Account Status</span>
-                <span className="detail-v">
-                  {user?.is_active ? "Active" : "Inactive"}
-                </span>
-              </div>
-            </div>
+            <span className="metric-icon metric-icon-indigo">
+              <UserIcon size={17} />
+            </span>
           </div>
 
-          <div className="panel-card">
-            <div className="panel-header">
-              <div>
-                <h3>Keycloak Identity</h3>
-                <p className="panel-subtitle">OpenID Connect authentication authority</p>
-              </div>
-              <span className="metric-icon metric-icon-emerald">
-                <ShieldIcon size={17} />
-              </span>
+          <div className="detail-grid" style={{ marginTop: 0 }}>
+            <div className="detail-kv">
+              <span className="detail-k">Full Name</span>
+              <span className="detail-v">{user?.full_name || "—"}</span>
             </div>
-
-            <div className="detail-grid" style={{ marginTop: 0 }}>
-              <div className="detail-kv">
-                <span className="detail-k">Identity Provider</span>
-                <span className="detail-v">Keycloak OIDC (appzeon realm)</span>
-              </div>
-              <div className="detail-kv">
-                <span className="detail-k">Assigned Roles</span>
-                <span className="detail-v">
-                  {appRoles.length > 0 ? appRoles.join(", ") : "None"}
-                </span>
-              </div>
-              <div className="detail-kv" style={{ gridColumn: "1 / -1" }}>
-                <span className="detail-k">Keycloak Subject (sub)</span>
-                <span className="detail-v" style={{ fontFamily: "monospace", fontSize: "0.8125rem" }}>
-                  {user?.keycloak_user_id || "—"}
-                </span>
-              </div>
+            <div className="detail-kv">
+              <span className="detail-k">Email Address</span>
+              <span className="detail-v">{user?.email || "—"}</span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-k">Username</span>
+              <span className="detail-v">{user?.username || "—"}</span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-k">Account Status</span>
+              <span className="detail-v">
+                {user?.is_active ? "Active" : "Inactive"}
+              </span>
             </div>
           </div>
         </div>

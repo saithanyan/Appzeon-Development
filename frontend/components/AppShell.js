@@ -114,14 +114,6 @@ export default function AppShell({ user, roles, onLogout, children }) {
               <div className="user-role">{primaryRole.replace(/_/g, " ")}</div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="btn-secondary btn-sm sidebar-logout"
-          >
-            <LogOutIcon size={15} />
-            <span>Sign Out</span>
-          </button>
         </div>
       </aside>
 
@@ -144,7 +136,15 @@ export default function AppShell({ user, roles, onLogout, children }) {
             </nav>
           </div>
           <div className="topbar-right">
-            <span className="role-pill">{primaryRole.replace(/_/g, " ")}</span>
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Sign Out"
+              title="Sign Out"
+              className="btn-secondary topbar-logout-circle"
+            >
+              <LogOutIcon size={16} />
+            </button>
           </div>
         </header>
 

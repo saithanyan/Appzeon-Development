@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "../hooks/useAuth";
 import {
@@ -14,7 +13,6 @@ import {
   CheckSquareIcon,
   ClockIcon,
   FolderIcon,
-  TrendingUpIcon,
   UsersIcon,
 } from "./ui/Icons";
 
@@ -127,8 +125,8 @@ function StatusDonutChart({ items, totalTasks, completionPct }) {
   );
 }
 
-function PriorityColumnChart({ items }) {
-  const maxVal = Math.max(1, ...items.map((i) => i.value));
+function PriorityBreakdownChart({ items, totalTasks }) {
+  const safeTotal = Math.max(1, totalTasks);
 
   return (
     <div className="panel-card">
@@ -137,28 +135,40 @@ function PriorityColumnChart({ items }) {
           <h3>Tasks by Priority</h3>
           <p className="panel-subtitle">Urgency distribution across active work</p>
         </div>
+        <span className="panel-badge">{totalTasks} total</span>
       </div>
 
-      <div className="column-chart">
+      <ul className="priority-breakdown-list">
         {items.map((item) => {
-          const heightPct = item.value === 0 ? 4 : Math.max(12, Math.round((item.value / maxVal) * 100));
+          const pct = totalTasks > 0 ? Math.round((item.value / safeTotal) * 100) : 0;
           return (
-            <div key={item.label} className="column-item">
-              <span className="column-value">{item.value}</span>
-              <div className="column-track">
+            <li key={item.label} className="priority-breakdown-row">
+              <div className="priority-breakdown-meta">
+                <span className="legend-left">
+                  <span
+                    className="legend-dot"
+                    style={{ backgroundColor: item.color }}
+                  />
+                  <span>{item.label}</span>
+                </span>
+                <span className="legend-right">
+                  <strong>{item.value}</strong>
+                  <span className="legend-pct">{pct}%</span>
+                </span>
+              </div>
+              <div className="priority-breakdown-track">
                 <div
-                  className="column-bar"
+                  className="priority-breakdown-fill"
                   style={{
-                    height: `${heightPct}%`,
-                    backgroundColor: item.value === 0 ? "#E2E8F0" : item.color,
+                    width: `${item.value > 0 ? Math.max(4, pct) : 0}%`,
+                    backgroundColor: item.color,
                   }}
                 />
               </div>
-              <span className="column-label">{item.label}</span>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 }
@@ -197,7 +207,7 @@ function DashboardSkeleton() {
 }
 
 export default function DashboardView({ title, subtitle }) {
-  const { accessToken, user, roles } = useAuth();
+  const { accessToken, user } = useAuth();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -283,19 +293,6 @@ export default function DashboardView({ title, subtitle }) {
             {subtitle} · Signed in as <strong>{user?.full_name}</strong>
           </p>
         </div>
-        <div className="auth-actions">
-          <Link href="/projects" className="btn-secondary btn-sm">
-            View Projects
-          </Link>
-          <Link href="/tasks" className="btn-primary btn-sm">
-            Manage Tasks
-          </Link>
-          {roles.includes("ADMIN") && (
-            <Link href="/users" className="btn-secondary btn-sm">
-              Manage Users
-            </Link>
-          )}
-        </div>
       </div>
 
       {error && <p className="auth-error">{error}</p>}
@@ -347,20 +344,6 @@ export default function DashboardView({ title, subtitle }) {
               icon={AlertTriangleIcon}
               tone={summary.overdue_tasks > 0 ? "danger" : "slate"}
             />
-            <MetricCard
-              label="Average Progress"
-              value={`${summary.average_task_progress}%`}
-              hint="Mean task progress"
-              icon={TrendingUpIcon}
-              tone="amber"
-            />
-            <MetricCard
-              label="Completion Rate"
-              value={`${summary.completion_percentage}%`}
-              hint="Done / Total tasks"
-              icon={CheckCircleIcon}
-              tone="emerald"
-            />
             {summary.total_users !== null && (
               <MetricCard
                 label="Active Users"
@@ -378,7 +361,10 @@ export default function DashboardView({ title, subtitle }) {
               totalTasks={summary.total_tasks}
               completionPct={summary.completion_percentage}
             />
-            <PriorityColumnChart items={priorityItems} />
+            <PriorityBreakdownChart
+              items={priorityItems}
+              totalTasks={summary.total_tasks}
+            />
           </div>
 
           <div className="panel-card">
@@ -416,12 +402,19 @@ export default function DashboardView({ title, subtitle }) {
                       />
                       <div className="timeline-body">
                         <div className="timeline-top">
-                          <span className="timeline-actor">{act.actor_name}</span>
-                          <span className={`timeline-action timeline-action-${tone}`}>
-                            {act.action}
+                          <span className="timeline-left">
+                            <span className="timeline-actor">{act.actor_name}</span>
+                            <span className={`timeline-action timeline-action-${tone}`}>
+                              {act.action.replace(/_/g, " ")}
+                            </span>
                           </span>
                           <span className="timeline-time">
-                            {new Date(act.created_at).toLocaleString()}
+                            {new Date(act.created_at).toLocaleString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
                           </span>
                         </div>
                         <p className="timeline-desc">{act.description}</p>

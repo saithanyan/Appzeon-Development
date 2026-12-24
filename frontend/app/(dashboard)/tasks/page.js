@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ProtectedRoute from "../../../components/ProtectedRoute";
 import ConfirmModal from "../../../components/ui/ConfirmModal";
 import { PlusIcon } from "../../../components/ui/Icons";
@@ -21,6 +21,13 @@ import {
 
 const TASK_STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE", "BLOCKED"];
 const TASK_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+const KANBAN_COLUMNS = [
+  { key: "TODO", label: "To Do", tone: "#64748B" },
+  { key: "IN_PROGRESS", label: "In Progress", tone: "#4F46E5" },
+  { key: "IN_REVIEW", label: "In Review", tone: "#D97706" },
+  { key: "BLOCKED", label: "Blocked", tone: "#DC2626" },
+  { key: "DONE", label: "Done", tone: "#059669" },
+];
 
 function getInitials(name = "") {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -53,9 +60,21 @@ function TasksContent() {
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [sortBy, setSortBy] = useState("created_at_desc");
+  const [viewMode, setViewMode] = useState("board");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const detailRef = useRef(null);
+  const [draggingTask, setDraggingTask] = useState(null);
+  const [dragOverCol, setDragOverCol] = useState(null);
+  const [promptModal, setPromptModal] = useState({
+    open: false,
+    mode: null,
+    task: null,
+    input: "",
+    busy: false,
+  });
 
   // Create Task form state
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -79,7 +98,7 @@ function TasksContent() {
 
   // Detail interaction state
   const [commentText, setCommentText] = useState("");
-  const [progressInput, setProgressInput] = useState(1);
+  const [progressInput, setProgressInput] = useState("");
   const [blockerReason, setBlockerReason] = useState("");
   const [reviewComment, setReviewComment] = useState("");
 
@@ -97,8 +116,8 @@ function TasksContent() {
         status: statusFilter,
         priority: priorityFilter,
         sortBy,
-        page,
-        pageSize: 10,
+        page: viewMode === "board" ? 1 : page,
+        pageSize: viewMode === "board" ? 100 : 10,
       });
       setTasksData(data);
     } catch (err) {
@@ -106,7 +125,7 @@ function TasksContent() {
     } finally {
       setLoading(false);
     }
-  }, [accessToken, page, priorityFilter, projectFilter, search, sortBy, statusFilter]);
+  }, [accessToken, page, priorityFilter, projectFilter, search, sortBy, statusFilter, viewMode]);
 
   useEffect(() => {
     loadTasks();
@@ -177,6 +196,9 @@ function TasksContent() {
     setEditDueDate(task.due_date || "");
     setEditAssigneeId(task.assigned_to || "");
     setEditMembers([]);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
 
     getProject(accessToken, task.project_id)
       .then((detail) => setEditMembers(detail.members || []))
@@ -231,11 +253,161 @@ function TasksContent() {
     try {
       const detail = await getTask(accessToken, taskId);
       setSelectedTask(detail);
-      setProgressInput(detail.progress_percentage || 1);
+      setProgressInput(
+        detail.progress_percentage ? String(detail.progress_percentage) : ""
+      );
       setBlockerReason("");
       setReviewComment("");
+      setTimeout(() => {
+        detailRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 60);
     } catch (err) {
       toast.error(err.message || "Failed to load task details.");
+    }
+  }
+
+  async function handleBoardDrop(targetStatus) {
+    setDragOverCol(null);
+    const task = draggingTask;
+    setDraggingTask(null);
+    if (!task || task.status === targetStatus) return;
+
+    const isDevOwner = isDeveloper && task.assigned_to === user?.id;
+
+    if (task.status === "DONE") {
+      toast.error("Completed tasks cannot be moved out of Done.");
+      return;
+    }
+
+    if (task.status === "TODO" && targetStatus === "IN_PROGRESS") {
+      if (!isDevOwner) {
+        toast.error("Only the assigned developer can start work on a task.");
+        return;
+      }
+      await handleTransition(task.id, {
+        status: "IN_PROGRESS",
+        progress_percentage: 1,
+      });
+      return;
+    }
+
+    if (task.status === "IN_PROGRESS" && targetStatus === "IN_REVIEW") {
+      if (!isDevOwner) {
+        toast.error("Only the assigned developer can submit a task for review.");
+        return;
+      }
+      await handleTransition(task.id, {
+        status: "IN_REVIEW",
+        progress_percentage: 100,
+      });
+      return;
+    }
+
+    if (task.status === "IN_REVIEW" && targetStatus === "DONE") {
+      if (!isPMOrAdmin) {
+        toast.error("Only a Project Manager or Admin can approve tasks to Done.");
+        return;
+      }
+      try {
+        const updated = await reviewTask(accessToken, task.id, "APPROVE", "");
+        if (selectedTask?.id === task.id) setSelectedTask(updated);
+        toast.success(`Approved '${task.title}' and marked Done.`);
+        await loadTasks();
+      } catch (err) {
+        toast.error(err.message || "Failed to approve task.");
+      }
+      return;
+    }
+
+    if (task.status === "IN_REVIEW" && targetStatus === "IN_PROGRESS") {
+      if (!isPMOrAdmin) {
+        toast.error("Only a Project Manager or Admin can reject a review submission.");
+        return;
+      }
+      setPromptModal({
+        open: true,
+        mode: "REJECT",
+        task,
+        input: "",
+        busy: false,
+      });
+      return;
+    }
+
+    if (
+      (task.status === "TODO" || task.status === "IN_PROGRESS") &&
+      targetStatus === "BLOCKED"
+    ) {
+      if (!isPMOrAdmin) {
+        toast.error("Only a Project Manager or Admin can mark tasks as Blocked.");
+        return;
+      }
+      setPromptModal({
+        open: true,
+        mode: "BLOCK",
+        task,
+        input: "",
+        busy: false,
+      });
+      return;
+    }
+
+    if (
+      task.status === "BLOCKED" &&
+      (targetStatus === "IN_PROGRESS" || targetStatus === "TODO")
+    ) {
+      if (!isPMOrAdmin) {
+        toast.error("Only a Project Manager or Admin can resolve task blockers.");
+        return;
+      }
+      await handleTransition(task.id, {
+        status: targetStatus,
+        reason: "Blocker resolved",
+      });
+      return;
+    }
+
+    toast.error(
+      `Invalid transition from ${task.status.replace(/_/g, " ")} to ${targetStatus.replace(/_/g, " ")}.`
+    );
+  }
+
+  async function handlePromptSubmit(event) {
+    event.preventDefault();
+    if (promptModal.busy || !promptModal.task) return;
+    const text = promptModal.input.trim();
+    if (!text) {
+      toast.error(
+        promptModal.mode === "REJECT"
+          ? "A review comment is required when rejecting."
+          : "A blocker reason is required."
+      );
+      return;
+    }
+    setPromptModal((prev) => ({ ...prev, busy: true }));
+    try {
+      if (promptModal.mode === "REJECT") {
+        const updated = await reviewTask(
+          accessToken,
+          promptModal.task.id,
+          "REJECT",
+          text
+        );
+        if (selectedTask?.id === promptModal.task.id) setSelectedTask(updated);
+        toast.success("Task rejected and returned to In Progress.");
+      } else {
+        const updated = await updateTaskStatus(accessToken, promptModal.task.id, {
+          status: "BLOCKED",
+          reason: text,
+        });
+        if (selectedTask?.id === promptModal.task.id) setSelectedTask(updated);
+        toast.success("Task marked as Blocked.");
+      }
+      setPromptModal({ open: false, mode: null, task: null, input: "", busy: false });
+      await loadTasks();
+    } catch (err) {
+      toast.error(err.message || "Failed to update task.");
+      setPromptModal((prev) => ({ ...prev, busy: false }));
     }
   }
 
@@ -245,7 +417,9 @@ function TasksContent() {
       const updated = await updateTaskStatus(accessToken, taskId, payload);
       if (selectedTask?.id === taskId) {
         setSelectedTask(updated);
-        setProgressInput(updated.progress_percentage || 1);
+        setProgressInput(
+          updated.progress_percentage ? String(updated.progress_percentage) : ""
+        );
       }
       toast.success(`Task updated (${updated.status.replace(/_/g, " ")} · ${updated.progress_percentage}%).`);
       await loadTasks();
@@ -603,6 +777,22 @@ function TasksContent() {
             <option value="due_date_asc">Due Date (Earliest)</option>
             <option value="due_date_desc">Due Date (Latest)</option>
           </select>
+          <div className="view-toggle" role="group" aria-label="Task view mode">
+            <button
+              type="button"
+              className={`view-toggle-btn ${viewMode === "board" ? "active" : ""}`}
+              onClick={() => setViewMode("board")}
+            >
+              Board
+            </button>
+            <button
+              type="button"
+              className={`view-toggle-btn ${viewMode === "list" ? "active" : ""}`}
+              onClick={() => setViewMode("list")}
+            >
+              List
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -610,6 +800,139 @@ function TasksContent() {
             <div className="skeleton-line skeleton-lg" />
             <div className="skeleton-line skeleton-sm" />
             <div className="skeleton-line skeleton-xs" />
+          </div>
+        ) : viewMode === "board" ? (
+          <div className="kanban-board">
+            {KANBAN_COLUMNS.map((col) => {
+              const colTasks = tasksData.items.filter((t) => t.status === col.key);
+              return (
+                <div
+                  key={col.key}
+                  className={`kanban-column ${dragOverCol === col.key ? "kanban-column-over" : ""}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragOverCol !== col.key) setDragOverCol(col.key);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverCol === col.key) setDragOverCol(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleBoardDrop(col.key);
+                  }}
+                >
+                  <div className="kanban-col-header">
+                    <span className="kanban-col-title">
+                      <span
+                        className="legend-dot"
+                        style={{ backgroundColor: col.tone }}
+                      />
+                      <span>{col.label}</span>
+                    </span>
+                    <span className="panel-badge">{colTasks.length}</span>
+                  </div>
+
+                  <div className="kanban-col-body">
+                    {colTasks.length === 0 ? (
+                      <div className="kanban-empty">No tasks</div>
+                    ) : (
+                      colTasks.map((t) => {
+                        const canDrag =
+                          t.status !== "DONE" &&
+                          (isPMOrAdmin ||
+                            (isDeveloper && t.assigned_to === user?.id));
+                        return (
+                          <article
+                            key={t.id}
+                            draggable={canDrag}
+                            onDragStart={() => setDraggingTask(t)}
+                            onDragEnd={() => {
+                              setDraggingTask(null);
+                              setDragOverCol(null);
+                            }}
+                            onClick={() => handleSelectTask(t.id)}
+                            className={`kanban-card ${
+                              selectedTask?.id === t.id ? "kanban-card-selected" : ""
+                            } ${canDrag ? "kanban-card-draggable" : ""}`}
+                          >
+                            <div className="kanban-card-top">
+                              <StatusBadge value={t.priority} />
+                              {t.is_overdue && (
+                                <StatusBadge value="OVERDUE" label="Overdue" />
+                              )}
+                            </div>
+
+                            <h4 className="kanban-card-title">{t.title}</h4>
+                            <p className="kanban-card-project">{t.project_name}</p>
+
+                            <div className="progress-cell" style={{ minWidth: 0 }}>
+                              <div className="progress-track">
+                                <div
+                                  className="progress-fill"
+                                  style={{ width: `${t.progress_percentage}%` }}
+                                />
+                              </div>
+                              <span className="progress-label">
+                                {t.progress_percentage}%
+                              </span>
+                            </div>
+
+                            <div className="kanban-card-footer">
+                              <span className="user-cell" style={{ gap: "0.4rem" }}>
+                                <span
+                                  className="mini-avatar"
+                                  style={{
+                                    width: "24px",
+                                    height: "24px",
+                                    fontSize: "0.68rem",
+                                  }}
+                                >
+                                  {t.assignee ? getInitials(t.assignee.full_name) : "?"}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: "0.78rem",
+                                    color: "var(--color-text-muted)",
+                                  }}
+                                >
+                                  {t.assignee ? t.assignee.full_name : "Unassigned"}
+                                </span>
+                              </span>
+                              <span className="kanban-card-date">
+                                {t.due_date || "No due date"}
+                              </span>
+                            </div>
+
+                            {isPMOrAdmin && (
+                              <div
+                                className="kanban-card-actions"
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className="btn-secondary btn-sm"
+                                  onClick={() => startEditTask(t)}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-danger btn-sm"
+                                  onClick={() => requestDeleteTask(t)}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : tasksData.items.length === 0 ? (
           <div className="empty-state">
@@ -712,31 +1035,33 @@ function TasksContent() {
           </div>
         )}
 
-        <div className="pagination">
-          <button
-            type="button"
-            className="btn-secondary btn-sm"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-          >
-            Previous
-          </button>
-          <span>
-            Page {tasksData.page} of {tasksData.total_pages} ({tasksData.total} total)
-          </span>
-          <button
-            type="button"
-            className="btn-secondary btn-sm"
-            disabled={page >= tasksData.total_pages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </button>
-        </div>
+        {viewMode === "list" && (
+          <div className="pagination">
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </button>
+            <span>
+              Page {tasksData.page} of {tasksData.total_pages} ({tasksData.total} total)
+            </span>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled={page >= tasksData.total_pages}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+            </button>
+          </div>
+        )}
       </div>
 
       {selectedTask && (
-        <div className="panel-card">
+        <div className="panel-card" ref={detailRef}>
           <div className="panel-header">
             <div>
               <h2>{selectedTask.title}</h2>
@@ -817,19 +1142,35 @@ function TasksContent() {
                 type="number"
                 min={1}
                 max={99}
+                placeholder="1–99"
                 value={progressInput}
-                onChange={(e) => setProgressInput(Number(e.target.value))}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setProgressInput(
+                    raw === "" ? "" : raw.replace(/^0+(?=\d)/, "")
+                  );
+                }}
                 style={{ maxWidth: "6rem", flex: "0 0 auto" }}
               />
               <button
                 type="button"
                 className="btn-secondary btn-sm"
-                onClick={() =>
+                onClick={() => {
+                  const parsed = Number(progressInput);
+                  if (
+                    progressInput === "" ||
+                    !Number.isInteger(parsed) ||
+                    parsed < 1 ||
+                    parsed > 99
+                  ) {
+                    toast.error("Enter a progress percentage between 1 and 99.");
+                    return;
+                  }
                   handleTransition(selectedTask.id, {
                     status: "IN_PROGRESS",
-                    progress_percentage: progressInput,
-                  })
-                }
+                    progress_percentage: parsed,
+                  });
+                }}
               >
                 Save Progress
               </button>
@@ -848,7 +1189,7 @@ function TasksContent() {
             </div>
           )}
 
-          {(isAssignedDev || isPMOrAdmin) &&
+          {isPMOrAdmin &&
             (selectedTask.status === "TODO" ||
               selectedTask.status === "IN_PROGRESS") && (
               <div className="toolbar">
@@ -873,7 +1214,7 @@ function TasksContent() {
               </div>
             )}
 
-          {(isAssignedDev || isPMOrAdmin) &&
+          {isPMOrAdmin &&
             selectedTask.status === "BLOCKED" && (
               <div className="toolbar">
                 <input
@@ -976,10 +1317,19 @@ function TasksContent() {
                   <span className="timeline-dot timeline-dot-accent" aria-hidden="true" />
                   <div className="timeline-body">
                     <div className="timeline-top">
-                      <span className="timeline-actor">{a.actor_name}</span>
-                      <span className="timeline-action timeline-action-accent">{a.action}</span>
+                      <span className="timeline-left">
+                        <span className="timeline-actor">{a.actor_name}</span>
+                        <span className="timeline-action timeline-action-accent">
+                          {a.action.replace(/_/g, " ")}
+                        </span>
+                      </span>
                       <span className="timeline-time">
-                        {new Date(a.created_at).toLocaleString()}
+                        {new Date(a.created_at).toLocaleString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
                       </span>
                     </div>
                     <p className="timeline-desc">{a.description}</p>
@@ -1000,6 +1350,73 @@ function TasksContent() {
         onConfirm={confirmState.onConfirm}
         onCancel={() => setConfirmState({ open: false, busy: false })}
       />
+
+      {promptModal.open && (
+        <div className="modal-backdrop" role="presentation">
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="kanban-prompt-title"
+          >
+            <h3 id="kanban-prompt-title">
+              {promptModal.mode === "REJECT"
+                ? "Reject Task Submission"
+                : "Mark Task as Blocked"}
+            </h3>
+            <p className="modal-message">
+              {promptModal.mode === "REJECT"
+                ? `Provide a review comment for returning '${promptModal.task?.title}' to In Progress:`
+                : `Provide a blocker reason for '${promptModal.task?.title}':`}
+            </p>
+            <form onSubmit={handlePromptSubmit}>
+              <input
+                type="text"
+                autoFocus
+                placeholder={
+                  promptModal.mode === "REJECT"
+                    ? "Review comment..."
+                    : "Blocker reason..."
+                }
+                value={promptModal.input}
+                onChange={(e) =>
+                  setPromptModal((prev) => ({ ...prev, input: e.target.value }))
+                }
+                style={{ width: "100%", marginBottom: "1rem" }}
+              />
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={promptModal.busy}
+                  onClick={() =>
+                    setPromptModal({
+                      open: false,
+                      mode: null,
+                      task: null,
+                      input: "",
+                      busy: false,
+                    })
+                  }
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-danger"
+                  disabled={promptModal.busy}
+                >
+                  {promptModal.busy
+                    ? "Submitting..."
+                    : promptModal.mode === "REJECT"
+                      ? "Reject Task"
+                      : "Mark Blocked"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
